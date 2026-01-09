@@ -1,10 +1,13 @@
-use rumqttc::{AsyncClient, Event, Incoming, ConnectionError};
 use crate::{
     config::Config,
     error::AppError,
-    layout::manager::LayoutManager,
-    mqtt::{client::publish_error, client::publish_loco_status, topics::parse_command_topic},
+    layout::{LayoutConfig, manager::LayoutManager},
+    mqtt::{
+        client::{publish_error, publish_loco_status},
+        topics::*,
+    },
 };
+use rumqttc::{AsyncClient, ConnectionError, Event, Incoming};
 
 pub async fn handle_event(
     event: Result<Event, ConnectionError>,
@@ -24,7 +27,10 @@ pub async fn handle_event(
         Err(e) => {
             tracing::error!("MQTT error: {:?}", e);
             publish_error(client, &config.throttle_id, &format!("MQTT error: {}", e)).await?;
-            Err(AppError::Connection(format!("MQTT connection error: {}", e)))
+            Err(AppError::Connection(format!(
+                "MQTT connection error: {}",
+                e
+            )))
         }
     }
 }
@@ -41,6 +47,11 @@ async fn handle_message(
 
     if let Some((layout, addr, func)) = parse_command_topic(&topic) {
         handle_loco_command(layout, addr, func, payload, client, layout_manager, config).await
+    } else if let Some(layout) = parse_layout_config_topic(&topic) {
+        tracing::info!("Received layout config for {}: {}", layout, payload);
+        layout_manager
+            .add_layout(layout, LayoutConfig::parse_from_string(&payload)?)
+            .await
     } else {
         tracing::warn!("Unhandled topic: {}", topic);
         Ok(())
@@ -58,7 +69,10 @@ async fn handle_loco_command(
 ) -> Result<(), AppError> {
     tracing::info!("Loco command: {} {} {} {}", layout, addr, func, payload);
 
-    match layout_manager.send_function_command(&layout, &addr, &func, &payload).await {
+    match layout_manager
+        .send_function_command(&layout, &addr, &func, &payload)
+        .await
+    {
         Ok(_) => {
             publish_loco_status(client, &layout, &addr, &func, &payload).await?;
             tracing::info!("Command executed successfully");
@@ -72,3 +86,4 @@ async fn handle_loco_command(
 
     Ok(())
 }
+
