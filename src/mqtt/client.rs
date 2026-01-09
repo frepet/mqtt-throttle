@@ -1,5 +1,5 @@
-use rumqttc::{AsyncClient, MqttOptions, QoS, EventLoop};
 use crate::{config::Config, error::AppError, mqtt::topics::*};
+use rumqttc::{AsyncClient, EventLoop, LastWill, MqttOptions, QoS};
 use std::time::Duration;
 
 pub async fn connect(config: &Config) -> Result<(AsyncClient, EventLoop), AppError> {
@@ -8,13 +8,20 @@ pub async fn connect(config: &Config) -> Result<(AsyncClient, EventLoop), AppErr
         &config.mqtt_broker_host,
         config.mqtt_broker_port,
     );
-    
+
+    mqttoptions.set_last_will(LastWill::new(
+        throttle_status(&config.throttle_id),
+        "offline".as_bytes().to_vec(),
+        QoS::AtLeastOnce,
+        true,
+    ));
+
     mqttoptions.set_keep_alive(Duration::from_secs(60));
-    
+
     if let (Some(username), Some(password)) = (&config.mqtt_username, &config.mqtt_password) {
         mqttoptions.set_credentials(username, password);
     }
-    
+
     let (client, eventloop) = AsyncClient::new(mqttoptions, 10);
     Ok((client, eventloop))
 }
@@ -26,7 +33,7 @@ pub async fn publish_status(
 ) -> Result<(), AppError> {
     let topic = throttle_status(throttle_id);
     client
-        .publish(topic, QoS::AtLeastOnce, true, status.as_bytes())
+        .publish(topic.clone(), QoS::AtLeastOnce, true, status.as_bytes())
         .await?;
     Ok(())
 }
